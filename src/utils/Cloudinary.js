@@ -8,30 +8,36 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// Function to upload a file to Cloudinary
+// Upload a local file to Cloudinary
 const uploadOnCloudinary = async (localFilePath) => {
   try {
-    // Check if the local file path exists
+    // If the local file path is missing, return null
     if (!localFilePath) return null;
 
     // Upload the file to Cloudinary
     const response = await cloudinary.uploader.upload(localFilePath, {
-      resource_type: "auto", // Automatically detect the file type
+      resource_type: "auto", // Automatically detect image or file type
     });
 
-    // Display the uploaded file's URL
-    console.log("File is uploaded on cloudinary", response.url);
+    // Delete the local file after successful upload
+    await fs.promises.unlink(localFilePath);
 
-    // Return the complete Cloudinary response
+    // Return Cloudinary's response, including the file URL
     return response;
   } catch (error) {
-    // Delete the local file if uploading fails
-    fs.unlinkSync(localFilePath);
+    // Check whether the local file still exists
+    if (localFilePath && fs.existsSync(localFilePath)) {
+      // Delete the local file if upload failed
+      await fs.promises.unlink(localFilePath);
+    }
 
-    // Return null if an error occurs
+    // Show the upload error in the terminal
+    console.log("Cloudinary upload error:", error.message);
+
+    // Return null if upload fails
     return null;
   }
 };
 
-// Export the function so it can be used in other files
+// Export the function to use in other files
 export { uploadOnCloudinary };

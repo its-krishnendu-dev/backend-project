@@ -4,7 +4,7 @@ import { app } from "./app.js";
 
 // Load environment variables
 dotenv.config({
-  path: "./env",
+  path: "./.env",
 });
 
 // Connect to MongoDB

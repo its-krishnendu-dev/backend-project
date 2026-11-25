@@ -7,6 +7,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 const registerUser = asyncHandler(async (req, res) => {
   // STEP 1: Get user details from the frontend request body
   const { userName, fullName, email, password } = req.body;
+  // console.log("REQ BODY:", req.body);  checking purpose
 
   // STEP 2: Validate required fields (check empty or missing values)
   if ([userName, fullName, email, password].some((field) => !field?.trim())) {
@@ -21,10 +22,17 @@ const registerUser = asyncHandler(async (req, res) => {
   if (existedUser) {
     throw new ApiError(409, "User with email or username already exists");
   }
+  // console.log(req.files);
 
   // STEP 4: Get uploaded image paths from the server's local storage
   const avatarLocalPath = req.files?.avatar?.[0]?.path;
   const coverImageLocalPath = req.files?.coverImage?.[0]?.path;
+
+  // long version (if condition)
+  // let coverImageLocalPath;
+  // if (req.files &&  Array.isArray(req.files.coverImage) && req.files.coverImage.length > 0 ) {
+  //   coverImageLocalPath = req.files.coverImage[0].path
+  // }
 
   // STEP 5: Avatar is required, but cover image is optional
   if (!avatarLocalPath) {
