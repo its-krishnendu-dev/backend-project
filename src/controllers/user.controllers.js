@@ -4,78 +4,175 @@ import { User } from "../models/user.models.js";
 import { uploadOnCloudinary } from "../utils/Cloudinary.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 
-const registerUser = asyncHandler(async (req, res) => {
-  // STEP 1: Get user details from the frontend request body
-  const { userName, fullName, email, password } = req.body;
-  // console.log("REQ BODY:", req.body);  checking purpose
+// Generate access and refresh tokens for the user
+const generateAccessAndRefreshTokens = async (userId) => {
+  try {
+    // Find the user using their MongoDB ID
+    const user = await User.findById(userId);
 
-  // STEP 2: Validate required fields (check empty or missing values)
+    if (!user) {
+      throw new ApiError(404, "User not found");
+    }
+
+    // Generate both tokens using methods defined in the User model
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
+
+    // Save the refresh token in the user's database document
+    user.refreshToken = refreshToken;
+
+    // Save without running schema validation
+    await user.save({ validateBeforeSave: false });
+
+    // Return both tokens as an object
+    return { accessToken, refreshToken };
+  } catch (error) {
+    // Preserve existing ApiError messages and status codes
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
+    // Handle unexpected token generation errors
+    throw new ApiError(
+      500,
+      "Something went wrong while generating access and refresh tokens"
+    );
+  }
+};
+
+// Register a new user
+const registerUser = asyncHandler(async (req, res) => {
+  // STEP 1: Get user details from the request body
+  const { userName, fullName, email, password } = req.body;
+
+  // STEP 2: Check whether all required fields are provided
   if ([userName, fullName, email, password].some((field) => !field?.trim())) {
     throw new ApiError(400, "All fields are required");
   }
 
-  // STEP 3: Check whether a user already exists with the same username or email
+  // STEP 3: Normalize username and email
+  const normalizedUserName = userName.trim().toLowerCase();
+  const normalizedEmail = email.trim().toLowerCase();
+
+  // STEP 4: Check whether username or email already exists
   const existedUser = await User.findOne({
-    $or: [{ userName: userName.toLowerCase() }, { email: email.toLowerCase() }],
+    $or: [{ userName: normalizedUserName }, { email: normalizedEmail }],
   });
 
   if (existedUser) {
     throw new ApiError(409, "User with email or username already exists");
   }
-  // console.log(req.files);
 
-  // STEP 4: Get uploaded image paths from the server's local storage
+  // STEP 5: Get uploaded image paths from local storage
   const avatarLocalPath = req.files?.avatar?.[0]?.path;
   const coverImageLocalPath = req.files?.coverImage?.[0]?.path;
 
-  // long version (if condition)
-  // let coverImageLocalPath;
-  // if (req.files &&  Array.isArray(req.files.coverImage) && req.files.coverImage.length > 0 ) {
-  //   coverImageLocalPath = req.files.coverImage[0].path
-  // }
-
-  // STEP 5: Avatar is required, but cover image is optional
+  // STEP 6: Avatar is required
   if (!avatarLocalPath) {
     throw new ApiError(400, "Avatar file is required");
   }
 
-  // STEP 6: Upload images to Cloudinary
+  // STEP 7: Upload avatar to Cloudinary
   const avatar = await uploadOnCloudinary(avatarLocalPath);
 
-  // Upload cover image only if the user provided one
+  // Upload cover image only if provided
   const coverImage = coverImageLocalPath
     ? await uploadOnCloudinary(coverImageLocalPath)
     : null;
 
-  // STEP 7: Check whether avatar upload was successful
+  // STEP 8: Check whether avatar upload succeeded
   if (!avatar) {
     throw new ApiError(400, "Avatar upload failed");
   }
 
-  // STEP 8: Create a new user document and save it in MongoDB
+  // STEP 9: Create and save the user in MongoDB
   const user = await User.create({
     fullName: fullName.trim(),
+    userName: normalizedUserName,
+    email: normalizedEmail,
+    password, // Password should be hashed by the User model pre-save hook
     avatar: avatar.url,
     coverImage: coverImage?.url || "",
-    email: email.toLowerCase().trim(),
-    password,
-    userName: userName.toLowerCase().trim(),
   });
 
-  // STEP 9: Fetch the created user without sensitive information
+  // STEP 10: Get the created user without sensitive fields
   const createdUser = await User.findById(user._id).select(
     "-password -refreshToken"
   );
 
-  // STEP 10: Check whether user was successfully created
+  // STEP 11: Verify that the user was created successfully
   if (!createdUser) {
-    throw new ApiError(500, "Something went wrong while registering a user");
+    throw new ApiError(500, "Something went wrong while registering the user");
   }
 
-  // STEP 11: Send success response to the frontend
+  // STEP 12: Send the registration success response
   return res
     .status(201)
     .json(new ApiResponse(201, createdUser, "User registered successfully"));
 });
 
-export { registerUser };
+// Login an existing user
+const loginUser = asyncHandler(async (req, res) => {
+  // Get login details from the request body
+  const { email, password, userName } = req.body;
+
+  // Allow login using either username or email
+  const loginIdentifier = (userName || email)?.trim().toLowerCase();
+
+  // Check whether login identifier and password are provided
+  if (!loginIdentifier || !password) {
+    throw new ApiError(400, "Username/email and password are required");
+  }
+
+  // Find the user using username or email
+  const user = await User.findOne({
+    $or: [{ userName: loginIdentifier }, { email: loginIdentifier }],
+  });
+
+  // Return a generic error if user does not exist
+  if (!user) {
+    throw new ApiError(401, "Invalid username/email or password");
+  }
+
+  // Compare entered password with the stored hashed password
+  const isPasswordValid = await user.isPasswordCorrect(password);
+
+  if (!isPasswordValid) {
+    throw new ApiError(401, "Invalid username/email or password");
+  }
+
+  // Generate access and refresh tokens
+  const { accessToken, refreshToken } = await generateAccessAndRefreshTokens(
+    user._id
+  );
+
+  // Get user details without password and refresh token
+  const loggedInUser = await User.findById(user._id).select(
+    "-password -refreshToken"
+  );
+
+  // Configure cookie security options
+  const options = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/",
+  };
+
+  // Send tokens through HTTP-only cookies
+  return res
+    .status(200)
+    .cookie("accessToken", accessToken, options)
+    .cookie("refreshToken", refreshToken, options)
+    .json(
+      new ApiResponse(
+        200,
+        {
+          user: loggedInUser,
+        },
+        "User logged in successfully"
+      )
+    );
+});
+
+export { registerUser, loginUser };
