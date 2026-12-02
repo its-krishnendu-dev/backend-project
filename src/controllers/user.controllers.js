@@ -175,4 +175,38 @@ const loginUser = asyncHandler(async (req, res) => {
     );
 });
 
-export { registerUser, loginUser };
+
+// LogOut a User
+const logOutUser = asyncHandler(async (req, res) => {
+  // Remove the user's refresh token from the database
+  // req.user is available because verifyJWT runs before this controller
+  await User.findByIdAndUpdate(
+    req.user._id,
+    {
+      $set: {
+        refreshToken: undefined,
+      },
+    },
+    {
+      new: true, // Return the updated user document
+    }
+  );
+
+  // Configure cookie options for clearing authentication cookies
+  const options = {
+    httpOnly: true, // Prevent JavaScript from accessing the cookies
+    secure: process.env.NODE_ENV === "production", // Use HTTPS in production
+    sameSite: "strict", // Prevent cookies from being sent with cross-site requests
+    path: "/", // Make the cookies available across the entire website
+  };
+
+  // Clear the access and refresh token cookies from the user's browser
+  // Send a success response after logout is completed
+  return res
+    .status(200)
+    .clearCookie("accessToken", options)
+    .clearCookie("refreshToken", options)
+    .json(new ApiResponse(200, {}, "User Logged Out Successfully"));
+});
+
+export { registerUser, loginUser, logOutUser };
